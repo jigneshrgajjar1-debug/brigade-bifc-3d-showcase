@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    --bg-alabaster: #F6F3EC;
+    --bg-obsidian: #0E1115;
+    --bg-stone: #ECE7DC;
+    --ink-dark: #14171A;
+    --ink-muted: #66635C;
+    --accent-brass: #B5925B;
+    --accent-brass-light: #D4B483;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-alabaster);
+    color: var(--ink-dark);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Luxury architectural hairline scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #ECE7DC;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #B9B1A3;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8B7352;
+}
+
+@keyframes hotspot-ping {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.hotspot-pulse {
+  animation: hotspot-ping 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
