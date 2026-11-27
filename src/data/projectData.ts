@@ -109,7 +109,7 @@ export interface PortfolioProject {
 
 export const DEFAULT_SPLAT_URL =
   import.meta.env.VITE_SPLAT_URL ||
-  'https://pub-829bb5a9f4e54fe783345365aecc7f2b.r2.dev/3DGS_converted.splat';
+  `${import.meta.env.BASE_URL}models/3DGS_converted.spz`;
 
 // Alignment calculated from 3DGS_converted.splat spatial bounds:
 // Raw scene uses -Y up with ground/street plane at Y = +2.75 and tower centered near (-5.0, 0.0, -1.23).
