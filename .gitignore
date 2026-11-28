@@ -13,5 +13,6 @@ Thumbs.db
 .env
 .env.*
 
-# Exclude large .splat files from Git (served via Cloudflare R2 CDN)
+# Exclude large uncompressed .splat files from Git (compressed .spz is tracked in public/models/)
 *.splat
+/3DGS_converted.spz
