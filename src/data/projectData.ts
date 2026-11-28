@@ -107,13 +107,24 @@ export interface PortfolioProject {
   highlights: string[];
 }
 
-export const DEFAULT_SPLAT_URL =
+export const DESKTOP_SPLAT_URL =
   import.meta.env.VITE_SPLAT_URL ||
   `${import.meta.env.BASE_URL}models/3DGS_converted.spz`;
 
-export const MOBILE_PREVIEW_SPLAT_URL =
-  import.meta.env.VITE_MOBILE_PREVIEW_SPLAT_URL ||
-  `${import.meta.env.BASE_URL}models/3DGS_mobile_preview.spz`;
+export const MOBILE_SPLAT_URL =
+  import.meta.env.VITE_MOBILE_SPLAT_URL ||
+  `${import.meta.env.BASE_URL}models/3DGS_mobile.spz`;
+
+export const DEFAULT_SPLAT_URL = DESKTOP_SPLAT_URL;
+
+export function isMobileViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent
+    ) || window.matchMedia('(max-width: 767px)').matches
+  );
+}
 
 // Alignment calculated from 3DGS_converted.splat spatial bounds:
 // Raw scene uses -Y up with ground/street plane at Y = +2.75 and tower centered near (-5.0, 0.0, -1.23).
