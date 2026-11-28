@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { SparkRenderer, SplatMesh, dyno, isMobile } from '@sparkjsdev/spark';
+import { SparkRenderer, SplatMesh, dyno } from '@sparkjsdev/spark';
 import {
   ArrowDown,
   Building2,
@@ -25,13 +25,33 @@ import {
   BUILDING_HOTSPOTS,
   CAMERA_PRESETS,
   DEFAULT_MODEL_ALIGNMENT,
-  DEFAULT_SPLAT_URL,
-  MOBILE_PREVIEW_SPLAT_URL,
+  DESKTOP_SPLAT_URL,
+  MOBILE_SPLAT_URL,
   STORY_CHAPTERS,
   TOWER_FLOORS,
+  isMobileViewport,
   type BuildingHotspot,
   type CameraPreset,
 } from '../data/projectData';
+
+function getViewportPreset(preset: CameraPreset, width: number, height: number) {
+  const isPortrait = width < height;
+  if (!isPortrait) {
+    return {
+      position: new THREE.Vector3(...preset.position),
+      target: new THREE.Vector3(...preset.target),
+      fov: preset.fov ?? 45,
+    };
+  }
+  const pos = new THREE.Vector3(...preset.position);
+  const tgt = new THREE.Vector3(-0.15, preset.target[1], 0.05);
+  const offset = pos.clone().sub(tgt).multiplyScalar(1.18);
+  return {
+    position: tgt.clone().add(offset),
+    target: tgt,
+    fov: Math.min(62, (preset.fov ?? 45) + 12),
+  };
+}
 
 interface ProjectedPin {
   id: string;
@@ -65,18 +85,17 @@ export function SplatStage({
 }: SplatStageProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const chapterRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const isMobile = useMemo(() => isMobileViewport(), []);
 
   const [loadProgress, setLoadProgress] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [isEnhancingMobile, setIsEnhancingMobile] = useState(false);
-  const [enhancingProgress, setEnhancingProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [mobileFloorsOpen, setMobileFloorsOpen] = useState(false);
 
   const [autoOrbit, setAutoOrbit] = useState(true);
   const [tourPlaying, setTourPlaying] = useState(false);
   const [showHotspots, setShowHotspots] = useState(true);
   const [floorSelectEnabled, setFloorSelectEnabled] = useState(true);
+  const [mobileFloorsOpen, setMobileFloorsOpen] = useState(false);
   const [sliceOpen, setSliceOpen] = useState(false);
   const [sliceHeight, setSliceHeight] = useState<number>(6.0);
   const [wheelZoom, setWheelZoom] = useState(false);
@@ -180,14 +199,14 @@ export function SplatStage({
   // Trigger camera transition whenever preset changes
   useEffect(() => {
     const ctx = sceneObjectsRef.current;
+    const container = mountRef.current;
     if (!ctx) return;
     const preset = CAMERA_PRESETS.find((p) => p.id === activePresetId);
     if (!preset) return;
-    ctx.flyTo(
-      new THREE.Vector3(...preset.position),
-      new THREE.Vector3(...preset.target),
-      preset.fov
-    );
+    const w = container?.clientWidth || window.innerWidth;
+    const h = container?.clientHeight || window.innerHeight;
+    const adapted = getViewportPreset(preset, w, h);
+    ctx.flyTo(adapted.position, adapted.target, adapted.fov);
   }, [activePresetId]);
 
   // Trigger camera transition when hotspot is focused
@@ -273,69 +292,75 @@ export function SplatStage({
     const height = container.clientHeight || 800;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#D5D1C9');
+    scene.background = new THREE.Color(isMobile ? '#D9D5CD' : '#D5D1C9');
 
-    const initialPreset = CAMERA_PRESETS[0];
+    const initialAdapted = getViewportPreset(CAMERA_PRESETS[0], width, height);
     const camera = new THREE.PerspectiveCamera(
-      initialPreset.fov ?? 45,
+      initialAdapted.fov,
       width / height,
       0.05,
       400
     );
-    camera.position.set(...initialPreset.position);
-
-    const mobileDevice =
-      isMobile() ||
-      (window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024);
+    camera.position.copy(initialAdapted.position);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio, mobileDevice ? 1.5 : 2)
-    );
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2));
     renderer.toneMapping = THREE.NoToneMapping;
     container.appendChild(renderer.domElement);
 
-    const spark = new SparkRenderer(
-      mobileDevice
-        ? {
-            renderer,
-            sortRadial: true,
-            blurAmount: 0.25,
-            maxStdDev: Math.sqrt(5),
-            maxPixelRadius: 192,
-            minSortIntervalMs: 45,
-            enableLod: true,
-            lodSplatCount: 380_000,
-            lodRenderScale: 1.75,
-          }
-        : {
-            renderer,
-            sortRadial: true,
-            blurAmount: 0.22,
-            maxStdDev: Math.sqrt(8),
-          }
-    );
+    const spark = new SparkRenderer({
+      renderer,
+      sortRadial: true,
+      blurAmount: isMobile ? 0.3 : 0.22,
+      maxStdDev: isMobile ? Math.sqrt(6) : Math.sqrt(8),
+    });
     spark.renderOrder = 10;
     scene.add(spark);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(...initialPreset.target);
+    controls.target.copy(initialAdapted.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
     controls.enableZoom = wheelZoomRef.current;
-    controls.touches = {
-      ONE: THREE.TOUCH.ROTATE,
-      TWO: THREE.TOUCH.DOLLY_PAN,
-    };
     controls.minDistance = 2.4;
     controls.maxDistance = 24;
     controls.maxPolarAngle = Math.PI * 0.495;
     controls.minPolarAngle = 0.14;
     controls.update();
+
+    // Mobile Architectural Scale-Model Plinth (grounds the cropped building-only splat cleanly)
+    if (isMobile) {
+      const plinthGeo = new THREE.CircleGeometry(3.85, 64);
+      plinthGeo.rotateX(-Math.PI / 2);
+      const plinthMat = new THREE.MeshBasicMaterial({
+        color: 0xc5bfb3,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
+      plinthMesh.position.set(-0.15, -0.02, -0.1);
+      plinthMesh.renderOrder = -5;
+      scene.add(plinthMesh);
+
+      const plinthRimGeo = new THREE.RingGeometry(3.82, 3.87, 64);
+      plinthRimGeo.rotateX(-Math.PI / 2);
+      const plinthRimMat = new THREE.MeshBasicMaterial({
+        color: 0xb5925b,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const plinthRim = new THREE.Mesh(plinthRimGeo, plinthRimMat);
+      plinthRim.position.set(-0.15, -0.015, -0.1);
+      plinthRim.renderOrder = -4;
+      scene.add(plinthRim);
+    }
 
     // 15 Invisible Raycast Hit Volumes matching exact building floors (F01..F15)
     const floorHitGroup = new THREE.Group();
@@ -533,7 +558,6 @@ export function SplatStage({
     let sweepAnimActive = false;
     let sweepAnimStart = 0;
     const sweepAnimDuration = 2400;
-    let activeSplatMesh: SplatMesh | null = null;
 
     const triggerSweep = () => {
       setSliceHeight(6.0);
@@ -546,7 +570,7 @@ export function SplatStage({
       scanRing.position.y = 0;
       sweepAnimActive = true;
       sweepAnimStart = performance.now();
-      if (activeSplatMesh) activeSplatMesh.updateVersion();
+      if (splatMesh) splatMesh.updateVersion();
     };
 
     const tourPoints = CAMERA_PRESETS.map((p) => new THREE.Vector3(...p.position));
@@ -631,125 +655,37 @@ export function SplatStage({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     let disposed = false;
-    let previewMesh: SplatMesh | null = null;
-    let fullMesh: SplatMesh | null = null;
+    const splatMesh = new SplatMesh({
+      url: isMobile ? MOBILE_SPLAT_URL : DESKTOP_SPLAT_URL,
+      worldModifier,
+      onProgress: (ev: ProgressEvent) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          setLoadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      },
+    });
 
-    const configureMeshAlignment = (mesh: SplatMesh, forceSh0: boolean) => {
-      mesh.rotation.set(DEFAULT_MODEL_ALIGNMENT.rotationX, 0, 0);
-      mesh.position.set(...DEFAULT_MODEL_ALIGNMENT.position);
-      if (forceSh0) {
-        mesh.maxSh = 0;
-        mesh.splats?.setMaxSh(0);
-      }
-    };
+    splatMesh.rotation.set(DEFAULT_MODEL_ALIGNMENT.rotationX, 0, 0);
+    splatMesh.position.set(...DEFAULT_MODEL_ALIGNMENT.position);
+    scene.add(splatMesh);
 
-    if (mobileDevice) {
-      // Stage 1 (Mobile): Fast ~1.9 MB structural preview for immediate interactive touch orbit
-      previewMesh = new SplatMesh({
-        url: MOBILE_PREVIEW_SPLAT_URL,
-        worldModifier,
-        onProgress: (ev: ProgressEvent) => {
-          if (ev.lengthComputable && ev.total > 0) {
-            setLoadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
-          }
-        },
+    splatMesh.initialized
+      .then(() => {
+        if (disposed) return;
+        setLoadProgress(100);
+        setIsLoaded(true);
+        triggerSweep();
+      })
+      .catch((err) => {
+        if (disposed) return;
+        console.error('Failed to load splat model:', err);
+        setLoadError('Unable to initialize 3D architectural scene.');
       });
-      configureMeshAlignment(previewMesh, true);
-      activeSplatMesh = previewMesh;
-      scene.add(previewMesh);
-
-      previewMesh.initialized
-        .then(() => {
-          if (disposed || !previewMesh) return;
-          configureMeshAlignment(previewMesh, true);
-          setLoadProgress(100);
-          setIsLoaded(true);
-          setIsEnhancingMobile(true);
-          setEnhancingProgress(0);
-          if (sceneObjectsRef.current) {
-            sceneObjectsRef.current.splatMesh = previewMesh;
-          }
-          triggerSweep();
-
-          // Stage 2 (Mobile): Background Web Worker stream for full LOD detail without blocking orbit
-          fullMesh = new SplatMesh({
-            url: DEFAULT_SPLAT_URL,
-            lod: true,
-            enableLod: true,
-            lodScale: 1.15,
-            worldModifier,
-            onProgress: (ev: ProgressEvent) => {
-              if (ev.lengthComputable && ev.total > 0) {
-                setEnhancingProgress(
-                  Math.min(99, Math.round((ev.loaded / ev.total) * 100))
-                );
-              }
-            },
-          });
-          configureMeshAlignment(fullMesh, true);
-
-          fullMesh.initialized
-            .then(() => {
-              if (disposed || !fullMesh) return;
-              configureMeshAlignment(fullMesh, true);
-              fullMesh.updateVersion();
-              scene.add(fullMesh);
-              if (previewMesh) {
-                scene.remove(previewMesh);
-                previewMesh.dispose();
-                previewMesh = null;
-              }
-              activeSplatMesh = fullMesh;
-              if (sceneObjectsRef.current) {
-                sceneObjectsRef.current.splatMesh = fullMesh;
-              }
-              setEnhancingProgress(100);
-              setIsEnhancingMobile(false);
-            })
-            .catch((err) => {
-              if (disposed) return;
-              console.warn('Mobile full LOD upgrade skipped; keeping preview:', err);
-              setIsEnhancingMobile(false);
-            });
-        })
-        .catch((err) => {
-          if (disposed) return;
-          console.error('Failed to load mobile splat preview:', err);
-          setLoadError('Unable to initialize 3D architectural scene.');
-        });
-    } else {
-      // Desktop / Laptop: Unchanged single-stage full-fidelity loading
-      fullMesh = new SplatMesh({
-        url: DEFAULT_SPLAT_URL,
-        worldModifier,
-        onProgress: (ev: ProgressEvent) => {
-          if (ev.lengthComputable && ev.total > 0) {
-            setLoadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
-          }
-        },
-      });
-      configureMeshAlignment(fullMesh, false);
-      activeSplatMesh = fullMesh;
-      scene.add(fullMesh);
-
-      fullMesh.initialized
-        .then(() => {
-          if (disposed) return;
-          setLoadProgress(100);
-          setIsLoaded(true);
-          triggerSweep();
-        })
-        .catch((err) => {
-          if (disposed) return;
-          console.error('Failed to load splat model:', err);
-          setLoadError('Unable to initialize 3D architectural scene.');
-        });
-    }
 
     sceneObjectsRef.current = {
       camera,
       controls,
-      splatMesh: activeSplatMesh,
+      splatMesh,
       scanRing,
       floorHighlightGroup,
       sweepCutoff,
@@ -770,9 +706,6 @@ export function SplatStage({
       const h = container.clientHeight || 800;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(
-        Math.min(window.devicePixelRatio, mobileDevice ? 1.5 : 2)
-      );
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
@@ -789,7 +722,7 @@ export function SplatStage({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      if (sweepAnimActive && activeSplatMesh) {
+      if (sweepAnimActive) {
         const t = Math.min(1, (now - sweepAnimStart) / sweepAnimDuration);
         const eased = 1 - Math.pow(1 - t, 3);
         const currentY = -0.35 + eased * 6.5;
@@ -798,7 +731,7 @@ export function SplatStage({
         sweepLift.value = (1 - eased) * 0.52;
         scanRing.position.y = Math.max(0.02, Math.min(5.1, currentY));
         scanRing.visible = t < 0.96;
-        activeSplatMesh.updateVersion();
+        splatMesh.updateVersion();
 
         if (t >= 1) {
           sweepAnimActive = false;
@@ -807,7 +740,7 @@ export function SplatStage({
           scanGlow.value = activeSlice < 5.45 ? 0.85 : 0.0;
           sweepLift.value = 0.0;
           scanRing.visible = activeSlice < 5.45;
-          activeSplatMesh.updateVersion();
+          splatMesh.updateVersion();
         }
       }
 
@@ -875,8 +808,7 @@ export function SplatStage({
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
-      previewMesh?.dispose();
-      fullMesh?.dispose();
+      splatMesh.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -1015,6 +947,52 @@ export function SplatStage({
                   <span>{hoveredFloorData.totalAreaSqFt.toLocaleString()} sq ft</span>
                   <span className="text-[#E5C896]">Click for Floor Plan →</span>
                 </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Floating 15-Floor Drawer Button & Selector (< md screens) */}
+        {isLoaded && !activeHotspot && (
+          <div className="absolute top-22 right-4 z-25 flex flex-col items-end gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileFloorsOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 font-mono text-[11px] font-semibold shadow-xl backdrop-blur-xl transition cursor-pointer ${
+                mobileFloorsOpen
+                  ? 'border-[#D4B483] bg-[#D4B483] text-[#0E1115]'
+                  : 'border-white/20 bg-[#0E1115]/85 text-white'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>15 Floors</span>
+            </button>
+            {mobileFloorsOpen && (
+              <div className="grid max-h-64 w-56 grid-cols-3 gap-1 overflow-y-auto rounded-2xl border border-white/15 bg-[#0E1115]/92 p-2.5 text-white shadow-2xl backdrop-blur-2xl">
+                {[...TOWER_FLOORS].reverse().map((fl) => {
+                  const openUnits = fl.units.filter((u) => u.status === 'available').length;
+                  return (
+                    <button
+                      key={fl.floorNumber}
+                      type="button"
+                      onClick={() => {
+                        setMobileFloorsOpen(false);
+                        setStoryInteractiveMode(true);
+                        setAutoOrbit(false);
+                        setTourPlaying(false);
+                        onOpenFloorPlan(fl.floorNumber);
+                      }}
+                      className="flex items-center justify-between rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 font-mono text-[10px] text-white hover:border-[#D4B483] cursor-pointer"
+                    >
+                      <span>{fl.code}</span>
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          openUnits > 0 ? 'bg-emerald-400' : 'bg-amber-400'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1275,63 +1253,6 @@ export function SplatStage({
           </div>
         )}
 
-        {/* Non-Blocking Mobile Stage-2 Progressive Detail Badge */}
-        {isLoaded && isEnhancingMobile && (
-          <div className="pointer-events-none absolute top-20 left-1/2 z-25 -translate-x-1/2">
-            <div className="flex items-center gap-2.5 rounded-full border border-white/15 bg-[#0E1115]/80 px-3.5 py-1.5 text-[11px] text-white shadow-lg backdrop-blur-xl">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#D4B483]" />
-              <span className="font-mono text-[10px] tracking-wider uppercase text-white/85">
-                Refining 3D Detail · {enhancingProgress}%
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Mobile Quick 15-Floor Strip (visible on <md screens where side rail is hidden) */}
-        {isLoaded && mobileFloorsOpen && (
-          <div className="absolute right-4 bottom-22 left-4 z-25 rounded-2xl border border-white/15 bg-[#0E1115]/92 p-3 text-white shadow-2xl backdrop-blur-2xl md:hidden">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-mono text-[10px] tracking-[0.18em] text-[#D4B483] uppercase">
-                Select Floor (01–15)
-              </span>
-              <button
-                type="button"
-                onClick={() => setMobileFloorsOpen(false)}
-                className="rounded-full p-1 text-white/70 hover:text-white cursor-pointer"
-                aria-label="Close floor picker"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {[...TOWER_FLOORS].reverse().map((fl) => {
-                const openUnits = fl.units.filter((u) => u.status === 'available').length;
-                return (
-                  <button
-                    key={fl.floorNumber}
-                    type="button"
-                    onClick={() => {
-                      setMobileFloorsOpen(false);
-                      setStoryInteractiveMode(true);
-                      setAutoOrbit(false);
-                      setTourPlaying(false);
-                      onOpenFloorPlan(fl.floorNumber);
-                    }}
-                    className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-1.5 font-mono text-[11px] text-white hover:border-[#D4B483] cursor-pointer"
-                  >
-                    <span>{fl.code}</span>
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        openUnits > 0 ? 'bg-emerald-400' : 'bg-amber-400'
-                      }`}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* Unified Luxury Floating Obsidian Glass Dock */}
         <div className="absolute right-4 bottom-5 left-4 z-25 flex justify-center">
           <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/15 bg-[#0E1115]/84 p-1.5 text-white shadow-2xl backdrop-blur-2xl">
@@ -1361,16 +1282,6 @@ export function SplatStage({
             <div className="mx-1 h-5 w-px shrink-0 bg-white/15" />
 
             <div className="flex items-center gap-1 pr-0.5">
-              <button
-                type="button"
-                onClick={() => setMobileFloorsOpen((v) => !v)}
-                title="Select Building Floor (01–15)"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#D4B483] px-2.5 py-1.5 font-mono text-[10px] font-semibold text-[#0E1115] md:hidden cursor-pointer"
-              >
-                <Building2 className="h-3 w-3" />
-                <span>15F</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => setFloorSelectEnabled((v) => !v)}
