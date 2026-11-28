@@ -111,6 +111,10 @@ export const DEFAULT_SPLAT_URL =
   import.meta.env.VITE_SPLAT_URL ||
   `${import.meta.env.BASE_URL}models/3DGS_converted.spz`;
 
+export const MOBILE_PREVIEW_SPLAT_URL =
+  import.meta.env.VITE_MOBILE_PREVIEW_SPLAT_URL ||
+  `${import.meta.env.BASE_URL}models/3DGS_mobile_preview.spz`;
+
 // Alignment calculated from 3DGS_converted.splat spatial bounds:
 // Raw scene uses -Y up with ground/street plane at Y = +2.75 and tower centered near (-5.0, 0.0, -1.23).
 // Rotating X by Math.PI flips -Y to +Y up; translating (+5.0, +2.75, -1.23) places street level at Y = 0.00m.
