@@ -115,7 +115,30 @@ export const MOBILE_SPLAT_URL =
   import.meta.env.VITE_MOBILE_SPLAT_URL ||
   `${import.meta.env.BASE_URL}models/3DGS_mobile.spz`;
 
+export const EDITED_SPLAT_URL =
+  import.meta.env.VITE_EDITED_SPLAT_URL ||
+  `${import.meta.env.BASE_URL}models/PHOTOS_dataset_20261128-221204_edited.spz`;
+
 export const DEFAULT_SPLAT_URL = DESKTOP_SPLAT_URL;
+
+export type SplatModelId = 'desktop' | 'mobile' | 'edited';
+
+export interface SplatModelAlignment {
+  rotation: [number, number, number];
+  position: [number, number, number];
+  scale: number;
+}
+
+export interface SplatModelOption {
+  id: SplatModelId;
+  shortLabel: string;
+  label: string;
+  filename: string;
+  sizeLabel: string;
+  url: string;
+  showPlinth: boolean;
+  alignment: SplatModelAlignment;
+}
 
 export function isMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -133,6 +156,59 @@ export const DEFAULT_MODEL_ALIGNMENT = {
   rotationX: Math.PI,
   position: [5.0, 2.75, -1.23] as [number, number, number],
 };
+
+// Alignment for PHOTOS_dataset_20261128-221204_edited.spz:
+// Raw scene uses +Z up, ~14.1x metric scale (ground at Z = -51.50, tower rotated -12.90 deg in XY).
+// Euler XYZ (pi/2, pi, +12.90 deg) maps (+Z -> +Y up, +V -> +Z front, -U -> +X right) without mirroring,
+// while scale = 0.071 and position [0.2156, 3.6515, -0.3135] match the 3DGS tower box & 0.00m street plane.
+export const SPLAT_MODELS: SplatModelOption[] = [
+  {
+    id: 'desktop',
+    shortLabel: '3DGS Full',
+    label: 'Full Surrounding Scene',
+    filename: '3DGS_converted.spz',
+    sizeLabel: '14.39 MB',
+    url: DESKTOP_SPLAT_URL,
+    showPlinth: false,
+    alignment: {
+      rotation: [DEFAULT_MODEL_ALIGNMENT.rotationX, 0, 0],
+      position: DEFAULT_MODEL_ALIGNMENT.position,
+      scale: 1.0,
+    },
+  },
+  {
+    id: 'mobile',
+    shortLabel: 'Mobile Crop',
+    label: 'Tower-Only Plinth Crop',
+    filename: '3DGS_mobile.spz',
+    sizeLabel: '6.57 MB',
+    url: MOBILE_SPLAT_URL,
+    showPlinth: true,
+    alignment: {
+      rotation: [DEFAULT_MODEL_ALIGNMENT.rotationX, 0, 0],
+      position: DEFAULT_MODEL_ALIGNMENT.position,
+      scale: 1.0,
+    },
+  },
+  {
+    id: 'edited',
+    shortLabel: 'SH3 Edited',
+    label: 'Photo Dataset SH3 Scan',
+    filename: 'PHOTOS_dataset_20261128-221204_edited.spz',
+    sizeLabel: '21.16 MB',
+    url: EDITED_SPLAT_URL,
+    showPlinth: false,
+    alignment: {
+      rotation: [Math.PI / 2, Math.PI, 0.225147],
+      position: [0.2156, 3.6515, -0.3135],
+      scale: 0.071,
+    },
+  },
+];
+
+export function getDefaultSplatModelId(): SplatModelId {
+  return isMobileViewport() ? 'mobile' : 'desktop';
+}
 
 export const CAMERA_PRESETS: CameraPreset[] = [
   {
