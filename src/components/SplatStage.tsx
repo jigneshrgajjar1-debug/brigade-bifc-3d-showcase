@@ -24,14 +24,15 @@ import {
 import {
   BUILDING_HOTSPOTS,
   CAMERA_PRESETS,
-  DEFAULT_MODEL_ALIGNMENT,
-  DESKTOP_SPLAT_URL,
-  MOBILE_SPLAT_URL,
+  SPLAT_MODELS,
   STORY_CHAPTERS,
   TOWER_FLOORS,
+  getDefaultSplatModelId,
   isMobileViewport,
   type BuildingHotspot,
   type CameraPreset,
+  type SplatModelId,
+  type SplatModelOption,
 } from '../data/projectData';
 
 function getViewportPreset(preset: CameraPreset, width: number, height: number) {
@@ -87,6 +88,14 @@ export function SplatStage({
   const chapterRefs = useRef<(HTMLDivElement | null)[]>([]);
   const isMobile = useMemo(() => isMobileViewport(), []);
 
+  const [activeModelId, setActiveModelId] = useState<SplatModelId>(() =>
+    getDefaultSplatModelId()
+  );
+  const activeModel = useMemo<SplatModelOption>(
+    () => SPLAT_MODELS.find((m) => m.id === activeModelId) ?? SPLAT_MODELS[0],
+    [activeModelId]
+  );
+
   const [loadProgress, setLoadProgress] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -128,9 +137,12 @@ export function SplatStage({
   onOpenFloorPlanRef.current = onOpenFloorPlan;
 
   const sceneObjectsRef = useRef<{
+    scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     controls: OrbitControls;
     splatMesh: SplatMesh | null;
+    plinthGroup: THREE.Group;
+    worldModifier: SplatMesh['worldModifier'];
     scanRing: THREE.Mesh;
     floorHighlightGroup: THREE.Group;
     sweepCutoff: ReturnType<typeof dyno.dynoFloat>;
@@ -332,8 +344,10 @@ export function SplatStage({
     controls.minPolarAngle = 0.14;
     controls.update();
 
-    // Mobile Architectural Scale-Model Plinth (grounds the cropped building-only splat cleanly)
-    if (isMobile) {
+    // Architectural Scale-Model Plinth (grounds cropped tower-only model cleanly)
+    const plinthGroup = new THREE.Group();
+    plinthGroup.visible = false;
+    {
       const plinthGeo = new THREE.CircleGeometry(3.85, 64);
       plinthGeo.rotateX(-Math.PI / 2);
       const plinthMat = new THREE.MeshBasicMaterial({
@@ -345,7 +359,7 @@ export function SplatStage({
       const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
       plinthMesh.position.set(-0.15, -0.02, -0.1);
       plinthMesh.renderOrder = -5;
-      scene.add(plinthMesh);
+      plinthGroup.add(plinthMesh);
 
       const plinthRimGeo = new THREE.RingGeometry(3.82, 3.87, 64);
       plinthRimGeo.rotateX(-Math.PI / 2);
@@ -359,8 +373,9 @@ export function SplatStage({
       const plinthRim = new THREE.Mesh(plinthRimGeo, plinthRimMat);
       plinthRim.position.set(-0.15, -0.015, -0.1);
       plinthRim.renderOrder = -4;
-      scene.add(plinthRim);
+      plinthGroup.add(plinthRim);
     }
+    scene.add(plinthGroup);
 
     // 15 Invisible Raycast Hit Volumes matching exact building floors (F01..F15)
     const floorHitGroup = new THREE.Group();
@@ -570,7 +585,7 @@ export function SplatStage({
       scanRing.position.y = 0;
       sweepAnimActive = true;
       sweepAnimStart = performance.now();
-      if (splatMesh) splatMesh.updateVersion();
+      sceneObjectsRef.current?.splatMesh?.updateVersion();
     };
 
     const tourPoints = CAMERA_PRESETS.map((p) => new THREE.Vector3(...p.position));
@@ -654,38 +669,13 @@ export function SplatStage({
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    let disposed = false;
-    const splatMesh = new SplatMesh({
-      url: isMobile ? MOBILE_SPLAT_URL : DESKTOP_SPLAT_URL,
-      worldModifier,
-      onProgress: (ev: ProgressEvent) => {
-        if (ev.lengthComputable && ev.total > 0) {
-          setLoadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
-        }
-      },
-    });
-
-    splatMesh.rotation.set(DEFAULT_MODEL_ALIGNMENT.rotationX, 0, 0);
-    splatMesh.position.set(...DEFAULT_MODEL_ALIGNMENT.position);
-    scene.add(splatMesh);
-
-    splatMesh.initialized
-      .then(() => {
-        if (disposed) return;
-        setLoadProgress(100);
-        setIsLoaded(true);
-        triggerSweep();
-      })
-      .catch((err) => {
-        if (disposed) return;
-        console.error('Failed to load splat model:', err);
-        setLoadError('Unable to initialize 3D architectural scene.');
-      });
-
     sceneObjectsRef.current = {
+      scene,
       camera,
       controls,
-      splatMesh,
+      splatMesh: null,
+      plinthGroup,
+      worldModifier,
       scanRing,
       floorHighlightGroup,
       sweepCutoff,
@@ -731,7 +721,7 @@ export function SplatStage({
         sweepLift.value = (1 - eased) * 0.52;
         scanRing.position.y = Math.max(0.02, Math.min(5.1, currentY));
         scanRing.visible = t < 0.96;
-        splatMesh.updateVersion();
+        sceneObjectsRef.current?.splatMesh?.updateVersion();
 
         if (t >= 1) {
           sweepAnimActive = false;
@@ -740,7 +730,7 @@ export function SplatStage({
           scanGlow.value = activeSlice < 5.45 ? 0.85 : 0.0;
           sweepLift.value = 0.0;
           scanRing.visible = activeSlice < 5.45;
-          splatMesh.updateVersion();
+          sceneObjectsRef.current?.splatMesh?.updateVersion();
         }
       }
 
@@ -799,7 +789,6 @@ export function SplatStage({
     animId = requestAnimationFrame(animate);
 
     return () => {
-      disposed = true;
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
       controls.removeEventListener('start', handleUserInteract);
@@ -808,7 +797,11 @@ export function SplatStage({
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
-      splatMesh.dispose();
+      const activeMesh = sceneObjectsRef.current?.splatMesh;
+      if (activeMesh) {
+        scene.remove(activeMesh);
+        activeMesh.dispose();
+      }
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -816,6 +809,68 @@ export function SplatStage({
       sceneObjectsRef.current = null;
     };
   }, []);
+
+  // Load / swap active .spz model with per-model upright alignment & scale
+  useEffect(() => {
+    const ctx = sceneObjectsRef.current;
+    if (!ctx) return;
+
+    let cancelled = false;
+    setIsLoaded(false);
+    setLoadProgress(0);
+    setLoadError(null);
+
+    if (ctx.splatMesh) {
+      ctx.scene.remove(ctx.splatMesh);
+      ctx.splatMesh.dispose();
+      ctx.splatMesh = null;
+    }
+
+    ctx.plinthGroup.visible = activeModel.showPlinth;
+    ctx.scene.background = new THREE.Color(
+      activeModel.showPlinth ? '#D9D5CD' : '#D5D1C9'
+    );
+
+    const mesh = new SplatMesh({
+      url: activeModel.url,
+      worldModifier: ctx.worldModifier,
+      onProgress: (ev: ProgressEvent) => {
+        if (cancelled) return;
+        if (ev.lengthComputable && ev.total > 0) {
+          setLoadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      },
+    });
+
+    mesh.rotation.set(...activeModel.alignment.rotation);
+    mesh.position.set(...activeModel.alignment.position);
+    mesh.scale.setScalar(activeModel.alignment.scale);
+
+    ctx.splatMesh = mesh;
+    ctx.scene.add(mesh);
+
+    mesh.initialized
+      .then(() => {
+        if (cancelled) return;
+        setLoadProgress(100);
+        setIsLoaded(true);
+        ctx.triggerSweep();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Failed to load splat model:', err);
+        setLoadError(`Unable to initialize ${activeModel.filename}.`);
+      });
+
+    return () => {
+      cancelled = true;
+      if (ctx.splatMesh === mesh) {
+        ctx.splatMesh = null;
+      }
+      ctx.scene.remove(mesh);
+      mesh.dispose();
+    };
+  }, [activeModel]);
 
   const handlePresetClick = useCallback(
     (preset: CameraPreset) => {
@@ -854,6 +909,52 @@ export function SplatStage({
         <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#0E1115]/55 via-[#0E1115]/15 to-transparent" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-[#0E1115]/78 via-[#0E1115]/28 to-transparent" />
         <div className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-[#0E1115]/48 via-[#0E1115]/12 to-transparent" />
+
+        {/* 3-Model Switcher Toggle Pill (3DGS_converted / 3DGS_mobile / PHOTOS_dataset edited) */}
+        <div className="absolute top-22 left-4 z-35 flex flex-col items-start gap-1.5 sm:left-12">
+          <div
+            role="group"
+            aria-label="Switch 3D Gaussian Splat model"
+            className="inline-flex max-w-[calc(100vw-8.75rem)] items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-[#0E1115]/82 p-1 text-white shadow-xl backdrop-blur-2xl sm:max-w-none"
+          >
+            {SPLAT_MODELS.map((model) => {
+              const selected = model.id === activeModel.id;
+              return (
+                <button
+                  key={model.id}
+                  type="button"
+                  onClick={() => {
+                    if (model.id !== activeModel.id) {
+                      setActiveModelId(model.id);
+                    }
+                  }}
+                  title={`${model.filename} · ${model.label} (${model.sizeLabel})`}
+                  aria-pressed={selected}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-medium tracking-wide transition sm:px-3 sm:py-1.5 sm:text-[11px] cursor-pointer ${
+                    selected
+                      ? 'bg-[#D4B483] font-semibold text-[#0E1115] shadow-sm'
+                      : 'text-white/75 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span>{model.shortLabel}</span>
+                  <span
+                    className={`ml-1.5 hidden font-mono text-[9px] xl:inline ${
+                      selected ? 'text-[#0E1115]/75' : 'text-white/45'
+                    }`}
+                  >
+                    {model.sizeLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-[#0E1115]/60 px-3 py-1 font-mono text-[10px] tracking-wider text-white/75 backdrop-blur-md sm:inline-flex">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D4B483]" />
+            <span>{activeModel.filename}</span>
+            <span className="text-white/40">·</span>
+            <span className="text-[#E5C896]">{activeModel.sizeLabel}</span>
+          </div>
+        </div>
 
         {/* Live Floating Cursor Tooltip on Floor Hover */}
         {isLoaded && hoveredFloorData && hoverPointerPos && (
@@ -1415,7 +1516,10 @@ export function SplatStage({
               <h2 className="mt-3 font-serif text-3xl font-normal italic text-white">
                 Preparing 3D Architectural Experience
               </h2>
-              <div className="mx-auto mt-6 h-px w-56 overflow-hidden bg-white/15">
+              <p className="mt-2 font-mono text-[11px] tracking-wider text-white/65">
+                {activeModel.filename} · {activeModel.sizeLabel}
+              </p>
+              <div className="mx-auto mt-5 h-px w-56 overflow-hidden bg-white/15">
                 <div
                   className="h-full bg-[#D4B483] transition-all duration-200"
                   style={{ width: `${Math.max(10, loadProgress)}%` }}
