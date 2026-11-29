@@ -5,6 +5,7 @@ import { SparkRenderer, SplatMesh, dyno } from '@sparkjsdev/spark';
 import {
   ArrowDown,
   Building2,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -16,7 +17,6 @@ import {
   Pause,
   Play,
   Plus,
-  Scissors,
   Sparkles,
   X,
   ZoomIn,
@@ -426,13 +426,36 @@ export function SplatStage({
 
     scene.add(floorHighlightGroup);
 
-    // Champagne-gold architectural scan ring for assembly & slice plane
-    const scanGeo = new THREE.RingGeometry(3.45, 3.55, 96);
+    // Champagne-gold architectural perimeter frame matching BIFC building + portico footprint
+    const scanShape = new THREE.Shape();
+    scanShape.moveTo(-2.82, -1.06);
+    scanShape.lineTo(-2.08, -1.06);
+    scanShape.lineTo(-2.08, -2.04);
+    scanShape.lineTo(1.58, -2.04);
+    scanShape.lineTo(1.58, -1.06);
+    scanShape.lineTo(2.56, -1.06);
+    scanShape.lineTo(2.56, 1.5);
+    scanShape.lineTo(-2.82, 1.5);
+    scanShape.closePath();
+
+    const scanHole = new THREE.Path();
+    scanHole.moveTo(-2.74, -0.98);
+    scanHole.lineTo(-2.74, 1.42);
+    scanHole.lineTo(2.48, 1.42);
+    scanHole.lineTo(2.48, -0.98);
+    scanHole.lineTo(1.5, -0.98);
+    scanHole.lineTo(1.5, -1.96);
+    scanHole.lineTo(-2.0, -1.96);
+    scanHole.lineTo(-2.0, -0.98);
+    scanHole.closePath();
+    scanShape.holes.push(scanHole);
+
+    const scanGeo = new THREE.ShapeGeometry(scanShape);
     scanGeo.rotateX(-Math.PI / 2);
     const scanMat = new THREE.MeshBasicMaterial({
       color: 0xd4b483,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -458,14 +481,33 @@ export function SplatStage({
         const split = dyno.splitGsplat(gsplat).outputs;
         const { x, y, z } = dyno.split(split.center).outputs;
 
-        const xz = dyno.combine<'vec2', 'float'>({
-          vectorType: 'vec2',
-          x,
-          y: z,
-        });
-        const distXZ = dyno.length(xz);
-        const isOuter = dyno.greaterThan(distXZ, dyno.dynoConst('float', 14.0));
-        const keepSky = dyno.and(sliceActive, isOuter);
+        // Isolate trim strictly to Brigade BIFC building + front entrance portico footprint
+        const inMainTower = dyno.and(
+          dyno.and(
+            dyno.greaterThanEqual(x, dyno.dynoConst('float', -2.82)),
+            dyno.lessThanEqual(x, dyno.dynoConst('float', 2.56))
+          ),
+          dyno.and(
+            dyno.greaterThanEqual(z, dyno.dynoConst('float', -1.52)),
+            dyno.lessThanEqual(z, dyno.dynoConst('float', 1.08))
+          )
+        );
+        const inFrontPortico = dyno.and(
+          dyno.and(
+            dyno.greaterThanEqual(x, dyno.dynoConst('float', -2.08)),
+            dyno.lessThanEqual(x, dyno.dynoConst('float', 1.58))
+          ),
+          dyno.and(
+            dyno.greaterThan(z, dyno.dynoConst('float', 1.08)),
+            dyno.lessThanEqual(z, dyno.dynoConst('float', 2.06))
+          )
+        );
+        const inBuildingFootprint = dyno.or(inMainTower, inFrontPortico);
+        const applyTrim = dyno.select(
+          sliceActive,
+          inBuildingFootprint,
+          dyno.dynoConst('bool', true)
+        );
 
         const edge0 = dyno.sub(sweepCutoff, sweepBand);
         const edge1 = dyno.add(sweepCutoff, sweepBand);
@@ -473,7 +515,7 @@ export function SplatStage({
           dyno.dynoConst('float', 1.0),
           dyno.smoothstep(edge0, edge1, y)
         );
-        const vis = dyno.select(keepSky, dyno.dynoConst('float', 1.0), rawVis);
+        const vis = dyno.select(applyTrim, rawVis, dyno.dynoConst('float', 1.0));
 
         const distFromCut = dyno.abs(dyno.sub(y, sweepCutoff));
         const rawRing = dyno.sub(
@@ -485,16 +527,18 @@ export function SplatStage({
           )
         );
         const ringMix = dyno.select(
-          keepSky,
-          dyno.dynoConst('float', 0.0),
-          dyno.mul(rawRing, scanGlow)
+          applyTrim,
+          dyno.mul(rawRing, scanGlow),
+          dyno.dynoConst('float', 0.0)
         );
 
         // Floor Hover / Selected Band Illumination on actual facade splats
-        const isCoreTower = dyno.lessThan(distXZ, dyno.dynoConst('float', 4.3));
         const aboveMin = dyno.greaterThanEqual(y, hlMinY);
         const belowMax = dyno.lessThanEqual(y, hlMaxY);
-        const inFloorBand = dyno.and(isCoreTower, dyno.and(aboveMin, belowMax));
+        const inFloorBand = dyno.and(
+          inBuildingFootprint,
+          dyno.and(aboveMin, belowMax)
+        );
         const floorTintMix = dyno.select(
           inFloorBand,
           dyno.dynoConst('float', 0.36),
@@ -1289,15 +1333,17 @@ export function SplatStage({
           </div>
         )}
 
-        {/* Section Slice Popover */}
+        {/* Timeline / Construction Progress Popover */}
         {sliceOpen && (
-          <div className="absolute bottom-22 left-1/2 z-25 w-72 -translate-x-1/2 rounded-2xl border border-white/15 bg-[#0E1115]/90 p-4 text-white shadow-2xl backdrop-blur-2xl">
-            <div className="flex items-center justify-between">
+          <div className="absolute bottom-22 left-1/2 z-25 w-80 -translate-x-1/2 rounded-2xl border border-white/15 bg-[#0E1115]/90 p-4 text-white shadow-2xl backdrop-blur-2xl">
+            <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-[10px] tracking-[0.18em] text-white/70 uppercase">
-                Architectural Section
+                Construction Progress
               </span>
               <span className="font-mono text-xs font-medium text-[#D4B483]">
-                {sliceHeight >= 5.5 ? 'FULL TOWER' : `CUT +${sliceHeight.toFixed(2)}m`}
+                {sliceHeight >= 5.45
+                  ? '2028 · COMPLETE'
+                  : `${sliceHeight < 1.55 ? '2025' : sliceHeight < 2.8 ? '2026' : '2027'} · +${sliceHeight.toFixed(2)}m`}
               </span>
             </div>
             <input
@@ -1313,43 +1359,26 @@ export function SplatStage({
               className="mt-3 w-full accent-[#D4B483] cursor-pointer"
             />
             <div className="mt-2 flex justify-between font-mono text-[10px] text-white/60">
-              <button
-                type="button"
-                onClick={() => {
-                  setStoryInteractiveMode(true);
-                  setSliceHeight(0.9);
-                }}
-                className="hover:text-[#D4B483] cursor-pointer"
-              >
-                Podium
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setStoryInteractiveMode(true);
-                  setSliceHeight(2.15);
-                }}
-                className="hover:text-[#D4B483] cursor-pointer"
-              >
-                Mid-Tower
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setStoryInteractiveMode(true);
-                  setSliceHeight(3.42);
-                }}
-                className="hover:text-[#D4B483] cursor-pointer"
-              >
-                Crown
-              </button>
-              <button
-                type="button"
-                onClick={() => setSliceHeight(6.0)}
-                className="hover:text-[#D4B483] cursor-pointer"
-              >
-                Full
-              </button>
+              {[
+                { year: '2025', height: 0.9, active: sliceHeight < 1.55 },
+                { year: '2026', height: 2.15, active: sliceHeight >= 1.55 && sliceHeight < 2.8 },
+                { year: '2027', height: 3.42, active: sliceHeight >= 2.8 && sliceHeight < 5.45 },
+                { year: '2028', height: 6.0, active: sliceHeight >= 5.45 },
+              ].map((milestone) => (
+                <button
+                  key={milestone.year}
+                  type="button"
+                  onClick={() => {
+                    if (milestone.height < 6.0) setStoryInteractiveMode(true);
+                    setSliceHeight(milestone.height);
+                  }}
+                  className={`transition hover:text-[#D4B483] cursor-pointer ${
+                    milestone.active ? 'font-semibold text-[#D4B483]' : ''
+                  }`}
+                >
+                  {milestone.year}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -1445,14 +1474,15 @@ export function SplatStage({
               <button
                 type="button"
                 onClick={() => setSliceOpen((v) => !v)}
-                title="Horizontal Section Cut"
+                title="Timeline"
+                aria-label="Timeline"
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
                   sliceOpen || sliceHeight < 5.45
                     ? 'bg-[#D4B483] text-[#0E1115]'
                     : 'text-white/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Scissors className="h-3.5 w-3.5" />
+                <Calendar className="h-3.5 w-3.5" />
               </button>
 
               <button
